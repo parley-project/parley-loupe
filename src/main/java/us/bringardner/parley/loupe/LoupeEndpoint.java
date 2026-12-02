@@ -293,10 +293,24 @@ public class LoupeEndpoint {
 			} else if( m.containsKey("result") || m.containsKey("error")) {
 				handleResponse(m);
 			} else {
-				throw new JsonException("Not a Loupe request, response or event");
+				reject(m, "Not a Loupe request, response or event");
 			}
 		} catch (JsonException | RuntimeException e) {
 			errorListener.accept(e);
+		}
+	}
+
+	/**
+	 * A message that can't be handled: the error listener is told, and if the message has an id
+	 * to answer, the sender gets an error response to it (a server answers what it does not
+	 * understand with an error). A message with no valid id can't be answered, and responses
+	 * and events are never answered, so two endpoints can't keep each other talking.
+	 */
+	private void reject(Map<String,Object> m, String why) {
+		errorListener.accept(new JsonException(why));
+		Object id = m.get("id");
+		if( validId(id) && !m.containsKey("result") && !m.containsKey("error") && !m.containsKey("event")) {
+			respond(id, null, new LoupeException(LoupeException.NOT_SUPPORTED, why));
 		}
 	}
 
@@ -319,6 +333,10 @@ public class LoupeEndpoint {
 		Object id = m.get("id");
 		if( !validId(id)) {
 			throw new JsonException("A request needs an integer or string id");
+		}
+		if( !(m.get("method") instanceof String)) {
+			reject(m, "A request's method must be a string");
+			return;
 		}
 		String method = text(m.get("method"), "method");
 		String target;
