@@ -34,6 +34,7 @@ import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -598,6 +599,46 @@ public class TestDapBridge {
 		// a line of a longer text: the offset counts the lines before it
 		get(adapter.completions(new CompletionsArguments().setText("a = 1\nxs.").setLine(2).setColumn(4)));
 		assertEquals("completions \"a = 1\\nxs.\" 9", backend.calls.get(backend.calls.size()-1));
+	}
+
+	@Test
+	public void sourceAndLoadedSources() throws Exception {
+		launch("{\"script\":\"a.fsh\"}");
+		// nothing has shown a source yet
+		assertTrue(get(adapter.loadedSources(new us.bringardner.parley.dap.protocol.LoadedSourcesArguments())).getSources().isEmpty());
+
+		List<String> asked = new CopyOnWriteArrayList<>();
+		handler.setFallback(new us.bringardner.parley.loupe.LoupeEndpoint.Handler() {
+			@Override
+			public CompletableFuture<Object> request(String method, String target, Object params) {
+				asked.add(method+" "+target+" "+Json.write(params));
+				if( !"/src/a.fsh".equals(((Map<?,?>) params).get("path"))) {
+					throw new LoupeException(LoupeException.FAILED, "Can't read it");
+				}
+				return CompletableFuture.completedFuture(Map.of("path", "/src/a.fsh", "text", "echo hi\n"));
+			}
+
+			@Override
+			public void event(String event, String target, Object params) {
+			}
+		});
+		us.bringardner.parley.dap.protocol.Source a = new us.bringardner.parley.dap.protocol.Source().setPath("/src/a.fsh");
+		assertEquals("echo hi\n", get(adapter.source(new us.bringardner.parley.dap.protocol.SourceArguments().setSource(a))).getContent());
+		assertEquals("fsh/source null {\"path\":\"/src/a.fsh\"}", asked.get(0));
+
+		// the adapter can't read it: the client gets an error
+		ExecutionException e = assertThrows(ExecutionException.class, ()->get(adapter.source(new us.bringardner.parley.dap.protocol.SourceArguments()
+				.setSource(new us.bringardner.parley.dap.protocol.Source().setPath("/nope.fsh")))));
+		assertTrue(e.getCause().getMessage().contains("Can't read it"), e.getCause().getMessage());
+		// no path: not sent at all
+		assertThrows(ExecutionException.class, ()->get(adapter.source(new us.bringardner.parley.dap.protocol.SourceArguments())));
+		assertEquals(2, asked.size());
+
+		// a stack shows the source
+		get(adapter.stackTrace(new StackTraceArguments().setThreadId(1)));
+		List<us.bringardner.parley.dap.protocol.Source> loaded = get(adapter.loadedSources(new us.bringardner.parley.dap.protocol.LoadedSourcesArguments())).getSources();
+		assertEquals(1, loaded.size());
+		assertEquals("/src/a.fsh", loaded.get(0).getPath());
 	}
 
 	@Test

@@ -76,6 +76,10 @@ import us.bringardner.parley.dap.protocol.SetExceptionBreakpointsArguments;
 import us.bringardner.parley.dap.protocol.SetExceptionBreakpointsResponseBody;
 import us.bringardner.parley.dap.protocol.SetBreakpointsResponseBody;
 import us.bringardner.parley.dap.protocol.Source;
+import us.bringardner.parley.dap.protocol.LoadedSourcesResponseBody;
+import us.bringardner.parley.dap.protocol.LoadedSourcesArguments;
+import us.bringardner.parley.dap.protocol.SourceResponseBody;
+import us.bringardner.parley.dap.protocol.SourceArguments;
 import us.bringardner.parley.dap.protocol.SourceBreakpoint;
 import us.bringardner.parley.dap.protocol.SetVariableArguments;
 import us.bringardner.parley.dap.protocol.SetVariableResponseBody;
@@ -423,6 +427,49 @@ public final class DapBridge implements IDebugAdapter {
 		}
 	}
 
+	// ---- sources
+
+	/** The adapter's request (not part of Loupe) for a script's text, as fsh-loupe names it. */
+	public static final String SOURCE = "fsh/source";
+
+	// guarded by this: every source a stack has shown, in the order first seen
+	private final Map<String,Source> seenSources = new LinkedHashMap<>();
+
+	@Override
+	public CompletableFuture<SourceResponseBody> source(SourceArguments args) {
+		Source src = args == null ? null : args.getSource();
+		String path = src == null ? null : src.getPath();
+		if( path == null || path.isEmpty() ) {
+			return failed("source needs a source with a path");
+		}
+		Map<String,Object> params = new LinkedHashMap<>();
+		params.put("path", path);
+		return loupe.request(SOURCE, null, params).handle((r, e) -> {
+			if( e != null ) {
+				throw new CompletionException(dapError(e));
+			}
+			Object text = r instanceof Map ? ((Map<?,?>) r).get("text") : null;
+			if( !(text instanceof String) ) {
+				throw new CompletionException(new DapException("The debugger sent no text for "+path));
+			}
+			return new SourceResponseBody().setContent((String) text);
+		});
+	}
+
+	@Override
+	public CompletableFuture<LoadedSourcesResponseBody> loadedSources(LoadedSourcesArguments args) {
+		synchronized (this) {
+			return CompletableFuture.completedFuture(new LoadedSourcesResponseBody().setSources(new ArrayList<>(seenSources.values())));
+		}
+	}
+
+	// holds the lock
+	private void seen(Source s) {
+		if( s != null && s.getPath() != null ) {
+			seenSources.putIfAbsent(s.getPath(), s);
+		}
+	}
+
 	// ---- helpers
 
 	private <T> CompletableFuture<T> ask(String method, JsonValue params, JsonValues.Reader<T> reader) {
@@ -510,6 +557,7 @@ public final class DapBridge implements IDebugAdapter {
 			List<String> methods = w.getMethods() == null ? List.of() : w.getMethods();
 			return new Capabilities()
 					.setSupportsConfigurationDoneRequest(true)
+					.setSupportsLoadedSourcesRequest(true)
 					.setSupportsConditionalBreakpoints(true)
 					.setSupportsHitConditionalBreakpoints(true)
 					.setSupportsLogPoints(true)
@@ -927,7 +975,9 @@ public final class DapBridge implements IDebugAdapter {
 		List<StackFrame> ret = new ArrayList<>();
 		synchronized (this) {
 			for(Frame f : list) {
-				ret.add(new StackFrame().setId(frameId(f.getId())).setName(f.getName()).setSource(toDap(f.getSource()))
+				Source dapSource = toDap(f.getSource());
+				seen(dapSource);
+				ret.add(new StackFrame().setId(frameId(f.getId())).setName(f.getName()).setSource(dapSource)
 						.setLine(f.getLine() == null ? 0 : f.getLine()).setColumn(f.getColumn() == null ? 1 : f.getColumn()));
 			}
 		}
