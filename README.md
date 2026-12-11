@@ -1,5 +1,10 @@
 # parley-loupe
 
+> **Retired (December 2026).** Loupe is no longer developed or built. Parley debugs fsh scripts with the
+> [Debug Adapter Protocol](https://github.com/parley-project/parley-dap) instead: the adapter is
+> [parley-fsh-dap](https://github.com/parley-project/parley-fsh-dap), `fshdb --listen` serves it, and Fsh Studio's Debug
+> Remote is its client. This repository is kept for reference only; it is not in the Parley BOM or build.
+
 **Loupe** is a debugging protocol for fsh and Fsh Studio, designed as an alternative to the
 [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/) (DAP), with a
 bridge so VS Code and other DAP clients can still debug a Loupe target.
